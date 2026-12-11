@@ -11,7 +11,7 @@ from pathlib import Path
 
 from cryptography import x509
 from cryptography.hazmat.primitives import hashes
-from cryptography.hazmat.primitives.asymmetric import ec, padding, rsa
+from cryptography.hazmat.primitives.asymmetric import ec, ed448, ed25519, padding, rsa
 from cryptography.x509.oid import ExtendedKeyUsageOID, ExtensionOID
 from cryptography.x509.verification import (
     Criticality,
@@ -125,6 +125,43 @@ def _verify_cms_signature(
         raise ValueError(f"Unsupported public key type: {type(pub_key).__name__}")
 
 
+def _verify_x509_cert_signature(cert: x509.Certificate, issuer: x509.Certificate) -> None:
+    """Verify `cert`'s cryptographic signature using `issuer`'s public key."""
+    pub_key = issuer.public_key()
+    sig_hash = cert.signature_hash_algorithm
+    if isinstance(pub_key, rsa.RSAPublicKey):
+        if sig_hash is None:
+            raise ValueError("RSA certificate missing signature hash algorithm")
+        pub_key.verify(cert.signature, cert.tbs_certificate_bytes, padding.PKCS1v15(), sig_hash)
+    elif isinstance(pub_key, ec.EllipticCurvePublicKey):
+        if sig_hash is None:
+            raise ValueError("ECDSA certificate missing signature hash algorithm")
+        pub_key.verify(cert.signature, cert.tbs_certificate_bytes, ec.ECDSA(sig_hash))
+    elif isinstance(pub_key, (ed25519.Ed25519PublicKey, ed448.Ed448PublicKey)):
+        pub_key.verify(cert.signature, cert.tbs_certificate_bytes)
+    else:
+        raise ValueError(f"Unsupported CA public key type: {type(pub_key).__name__}")
+
+
+def _validate_root_ca(root: x509.Certificate, root_fp: str) -> None:
+    """Ensure `root` is a valid self-signed CA certificate."""
+    if root.issuer != root.subject:
+        raise ValueError(f"Root cert {root_fp} is not self-issued (issuer != subject)")
+    try:
+        bc = root.extensions.get_extension_for_oid(ExtensionOID.BASIC_CONSTRAINTS).value
+    except x509.ExtensionNotFound as exc:
+        raise ValueError(f"Root cert {root_fp} missing BasicConstraints extension") from exc
+    if not bc.ca:
+        raise ValueError(f"Root cert {root_fp} does not have BasicConstraints CA=True")
+    try:
+        ku = root.extensions.get_extension_for_oid(ExtensionOID.KEY_USAGE).value
+    except x509.ExtensionNotFound as exc:
+        raise ValueError(f"Root cert {root_fp} missing KeyUsage extension") from exc
+    if not ku.key_cert_sign:
+        raise ValueError(f"Root cert {root_fp} does not have KeyUsage keyCertSign=True")
+    _verify_x509_cert_signature(root, root)
+
+
 def _verify_cert_chain(
     leaf_fp: str,
     certs_by_fp: dict[str, tuple[bytes, x509.Certificate]],
@@ -142,6 +179,8 @@ def _verify_cert_chain(
     chain_fps = chains_by_leaf[leaf_fp]
     if len(chain_fps) < MIN_CHAIN_LENGTH:
         raise ValueError(f"Chain for {leaf_fp} must include at least root and leaf certificates")
+    if len(set(chain_fps)) != len(chain_fps):
+        raise ValueError(f"Chain for {leaf_fp} contains duplicate certificates")
     if chain_fps[-1] != leaf_fp:
         raise ValueError(f"Chain for {leaf_fp} must end with leaf certificate {leaf_fp}")
 
@@ -152,6 +191,7 @@ def _verify_cert_chain(
         certs.append(certs_by_fp[fp][1])
 
     root, intermediates, leaf = certs[0], certs[1:-1], certs[-1]
+    _validate_root_ca(root, chain_fps[0])
     builder = PolicyBuilder().store(Store([root])).time(at_time)
 
     if expected_dns is not None:
@@ -160,15 +200,28 @@ def _verify_cert_chain(
         if expected_eku not in eku:
             raise ValueError(f"Leaf cert {leaf_fp} missing expected EKU {expected_eku.dotted_string}")
     else:
-        def _require_eku(_policy, _cert, ext) -> None:
+        def _require_ee_ku(_policy, _cert, ku) -> None:
+            if not (ku.digital_signature or ku.content_commitment) or ku.key_cert_sign:
+                raise ValueError(f"TSA leaf cert {leaf_fp} has invalid KeyUsage for timestamping")
+
+        def _require_ee_eku(_policy, _cert, ext) -> None:
             if expected_eku not in ext:
                 raise ValueError(f"Leaf cert {leaf_fp} missing expected EKU {expected_eku.dotted_string}")
 
+        def _check_ca_eku(_policy, _cert, ext) -> None:
+            if ext is not None and (
+                expected_eku not in ext and ExtendedKeyUsageOID.ANY_EXTENDED_KEY_USAGE not in ext
+            ):
+                raise ValueError("Intermediate CA EKU does not permit timestamping")
+
         ca_policy = ExtensionPolicy.webpki_defaults_ca().may_be_present(
-            x509.ExtendedKeyUsage, Criticality.AGNOSTIC, None
+            x509.ExtendedKeyUsage, Criticality.AGNOSTIC, _check_ca_eku
         )
-        ee_policy = ExtensionPolicy.permit_all().require_present(
-            x509.ExtendedKeyUsage, Criticality.AGNOSTIC, _require_eku
+        ee_policy = (
+            ExtensionPolicy.webpki_defaults_ee()
+            .may_be_present(x509.SubjectAlternativeName, Criticality.AGNOSTIC, None)
+            .require_present(x509.KeyUsage, Criticality.AGNOSTIC, _require_ee_ku)
+            .require_present(x509.ExtendedKeyUsage, Criticality.CRITICAL, _require_ee_eku)
         )
         builder.extension_policies(
             ca_policy=ca_policy, ee_policy=ee_policy
