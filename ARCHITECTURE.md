@@ -45,7 +45,11 @@ The `archive/` directory is **strictly append-only**: once written, files are ne
 ├── .gitattributes                   # Enforces byte stability (LF, binary flags, no text merge)
 ├── src/
 │   ├── capture.py                   # Data acquisition, deduplication & RFC 3161 timestamping
-│   └── verify.py                    # Integrity, reference, chain & signature verification
+│   ├── rfc3161.py                   # RFC 3161 & CMS/X.509 ASN.1 helpers (asn1crypto)
+│   └── verify.py                    # Integrity, schema, reference, chain & signature verification
+├── schemas/
+│   ├── check.v1.schema.json         # Immutable JSON Schema (Draft 2020-12) for v1 check manifests
+│   └── cert-chain.v1.schema.json    # Immutable JSON Schema (Draft 2020-12) for v1 cert chains
 ├── archive/
 │   ├── blobs/
 │   │   └── <sha256>.txt             # Unique blocklists (exact raw bytes, uncompressed)
@@ -71,7 +75,7 @@ The `archive/` directory is **strictly append-only**: once written, files are ne
   - Avoids ambiguity from Base64 line endings or PEM headers; ~30% smaller than PEM.
 - **`archive/certs/<leaf_fp>.chain.json`:**
   - A leaf certificate does not itself contain the fingerprint of its issuing intermediate certificate (only `Issuer`, `AKI`, and optionally an `AIA` URL that may go offline years later).
-  - To avoid repeating the full chain on every check, `<leaf_fp>.chain.json` stores **once per new leaf certificate** the ordered list of intermediate and root CA fingerprints.
+  - To avoid repeating the full chain on every check, `<leaf_fp>.chain.json` stores **once per new leaf certificate** the complete ordered list of fingerprints from the root CA down to the leaf certificate (`[root_fp, ..., intermediate_fp, leaf_fp]`).
   - Each check manifest therefore only needs to reference `<leaf_fp>`.
   - Archiving the **root CA certificates** used at the time in `archive/certs/` ensures offline verification continues to work even after operating system trust stores retire old root CAs years later.
 
@@ -81,9 +85,10 @@ The `archive/` directory is **strictly append-only**: once written, files are ne
 
 On each run (e.g., every 15 minutes), `src/capture.py` executes the following steps:
 
-### Step 1: Document DNS Resolution
-- Before connecting, `sessionserver.mojang.com` is resolved (`socket.getaddrinfo` for IPv4/IPv6; optionally `CNAME` chain).
-- All resolved IP addresses are stored sorted in the check manifest under `dns_ips`.
+### Step 1: Document DNS Resolution (Eliminating DNS-TOCTOU)
+- Before connecting, `sessionserver.mojang.com` is resolved via `dnspython` (`A`, `AAAA`, full `CNAME` chain, `ttl`, `nameservers`, and DNSSEC `AD` flag).
+- All resolved DNS data are stored in the check manifest under `dns`.
+- To eliminate DNS-TOCTOU (a second internal DNS lookup changing the IP), the TCP socket connects directly to the resolved IP and `ssl.SSLContext.wrap_socket(..., server_hostname="sessionserver.mojang.com")` performs the TLS handshake with proper SNI and certificate verification.
 
 ### Step 2: Capture TLS Connection & Certificate Chain
 - The connection is established using Python's standard library (`http.client.HTTPSConnection` + `ssl.create_default_context()`); OpenSSL performs the TLS handshake.
@@ -118,11 +123,27 @@ On each run (e.g., every 15 minutes), `src/capture.py` executes the following st
 ```json
 {
   "anomalies": [],
-  "dns_ips": [
-    "13.107.213.45",
-    "13.107.246.45"
-  ],
-  "finished_at_utc": "2026-12-11T19:05:00.391042Z",
+  "dns": {
+    "chain": [
+      {
+        "from": "sessionserver.mojang.com",
+        "to": "sessionserver.mojang.com.trafficmanager.net",
+        "ttl": 60,
+        "type": "CNAME"
+      },
+      {
+        "from": "sessionserver.mojang.com.trafficmanager.net",
+        "to": "13.107.213.45",
+        "ttl": 2,
+        "type": "A"
+      }
+    ],
+    "dnssec_ad": false,
+    "nameservers": [
+      "1.1.1.1"
+    ]
+  },
+  "finished_at": "2026-12-11T19:05:00.391042Z",
   "http": {
     "headers": [
       ["Content-Type", "text/plain"],
@@ -139,7 +160,7 @@ On each run (e.g., every 15 minutes), `src/capture.py` executes the following st
   },
   "prev_check_sha256": "a3f1c9...",
   "schema_version": 1,
-  "started_at_utc": "2026-12-11T19:05:00.124810Z",
+  "started_at": "2026-12-11T19:05:00.124810Z",
   "status": "ok",
   "target": "https://sessionserver.mojang.com/blockedservers",
   "tls": {
@@ -196,6 +217,9 @@ Any third party can clone the repository and verify the entire history **complet
 
 `src/verify.py` (run periodically and on every push via `.github/workflows/verify-archive.yml`) verifies:
 
+0. **Versioned JSON Schema validation:**
+   - Every check manifest and `.chain.json` carries a `schema_version` field (e.g., `1` → `schemas/check.v1.schema.json`), with `.vscode/settings.json` mapping editor validation automatically.
+   - Future schema changes add new versioned schema files (`v2`, `v3`, ...) while keeping all existing archived JSON files untouched and validatable against their original schema version.
 1. **Reference integrity (no missing files):**
    - Every referenced `payload.sha256` exists as `archive/blobs/<sha256>.txt` and `sha256`, `size_bytes`, and `entry_count` match.
    - Every referenced `tls.leaf_cert_sha256`, every TSA certificate referenced via `SignerInfo.sid` in each `.tsr`, and every entry in the associated `*.chain.json` files exists as `archive/certs/<fingerprint>.der` with a matching SHA-256 filename.
@@ -207,9 +231,9 @@ Any third party can clone the repository and verify the entire history **complet
    - Every `<name>.json` has a valid `<name>.json.tsr`.
    - The signature is cryptographically verified against the exact bytes of `.json`, the `ExtendedKeyUsage` (`id-kp-timeStamping`) of the TSA certificate, and the full archived TSA certificate chain (leaf + intermediates + archived root CA) **at `genTime` (`-attime`)**. Verification therefore remains valid years after the TSA certificate expires.
 5. **TLS certificate verification:**
-   - The archived TLS certificate chain (leaf → intermediates → archived root CA) is cryptographically verified—including `SAN` (`sessionserver.mojang.com`), `ExtendedKeyUsage` (`serverAuth`), `BasicConstraints`/`KeyUsage`, and validity period (`NotBefore <= started_at_utc <= NotAfter`).
+   - The archived TLS certificate chain (leaf → intermediates → archived root CA) is cryptographically verified—including `SAN` (`sessionserver.mojang.com`), `ExtendedKeyUsage` (`serverAuth`), `BasicConstraints`/`KeyUsage`, and validity period (`NotBefore <= started_at <= NotAfter`).
 6. **Triple timestamp consistency:**
-   - Checks plausibility between local start/finish times (`started_at_utc` / `finished_at_utc`), the server `Date` header (accounting for any CDN `Age` header), and the TSA `genTime` from `.tsr`.
+   - Checks plausibility between local start/finish times (`started_at` / `finished_at`), the server `Date` header (accounting for any CDN `Age` header), and the TSA `genTime` from `.tsr`.
 
 ### 6.2 Manual Spot Check Using Standard Tools (`openssl` & `sha256sum`)
 
