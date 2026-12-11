@@ -1,0 +1,23 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/minecraft-blocklist/schemas/cert-chain.v1.schema.json",
+  "title": "X.509 Certificate Chain Mapping v1",
+  "description": "Deduplicated ordered list of SHA-256 fingerprints from root CA down to leaf certificate.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["chain", "schema_version"],
+  "properties": {
+    "schema_version": {
+      "type": "integer",
+      "const": 1
+    },
+    "chain": {
+      "type": "array",
+      "minItems": 2,
+      "items": {
+        "type": "string",
+        "pattern": "^[0-9a-f]{64}$"
+      }
+    }
+  }
+}
