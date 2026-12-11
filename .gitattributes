@@ -1,0 +1,6 @@
+# Enforce exact byte stability for all signed and hashed archive artifacts
+archive/blobs/** -text -merge -diff
+archive/checks/**/*.json -text -merge -diff
+archive/checks/**/*.tsr binary
+archive/certs/**/*.der binary
+archive/certs/**/*.chain.json -text -merge -diff

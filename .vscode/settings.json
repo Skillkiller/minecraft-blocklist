@@ -1,0 +1,16 @@
+{
+  "json.schemas": [
+    {
+      "fileMatch": [
+        "archive/checks/**/*.json"
+      ],
+      "url": "./schemas/check.v1.schema.json"
+    },
+    {
+      "fileMatch": [
+        "archive/certs/*.chain.json"
+      ],
+      "url": "./schemas/cert-chain.v1.schema.json"
+    }
+  ]
+}

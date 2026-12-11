@@ -1,0 +1,12 @@
+# Python virtual environment & bytecode
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+*$py.class
+
+# Runtime lock & temporary files
+.capture.lock
+*.tmp
+.DS_Store
+Thumbs.db
