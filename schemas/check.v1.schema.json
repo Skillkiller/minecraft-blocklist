@@ -7,7 +7,6 @@
   "additionalProperties": false,
   "required": [
     "anomalies",
-    "dns",
     "finished_at",
     "http",
     "payload",
@@ -49,34 +48,6 @@
         "type": "string"
       }
     },
-    "dns": {
-      "type": ["object", "null"],
-      "additionalProperties": false,
-      "required": ["chain", "dnssec_ad", "nameservers"],
-      "properties": {
-        "chain": {
-          "type": "array",
-          "items": {
-            "type": "object",
-            "additionalProperties": false,
-            "required": ["from", "to", "ttl", "type"],
-            "properties": {
-              "from": { "type": "string" },
-              "to": { "type": "string" },
-              "ttl": { "type": "integer", "minimum": 0 },
-              "type": { "type": "string", "enum": ["CNAME", "A", "AAAA"] }
-            }
-          }
-        },
-        "dnssec_ad": {
-          "type": "boolean"
-        },
-        "nameservers": {
-          "type": "array",
-          "items": { "type": "string" }
-        }
-      }
-    },
     "tls": {
       "type": ["object", "null"],
       "additionalProperties": false,
@@ -111,12 +82,19 @@
     "http": {
       "type": ["object", "null"],
       "additionalProperties": false,
-      "required": ["headers", "status"],
+      "required": ["headers", "reason", "status", "version"],
       "properties": {
         "status": {
           "type": "integer",
           "minimum": 100,
           "maximum": 599
+        },
+        "reason": {
+          "type": "string"
+        },
+        "version": {
+          "type": "integer",
+          "minimum": 10
         },
         "headers": {
           "type": "array",
@@ -171,6 +149,7 @@
     }
   },
   "then": {
+    "not": { "required": ["error"] },
     "properties": {
       "payload": { "type": "object" },
       "http": { "type": "object" },
