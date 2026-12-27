@@ -1,0 +1,72 @@
+{
+  "anomalies": [],
+  "finished_at": "2026-12-27T19:00:19.383202Z",
+  "http": {
+    "headers": [
+      [
+        "Date",
+        "Sun, 27 Dec 2026 19:00:19 GMT"
+      ],
+      [
+        "Content-Type",
+        "text/plain"
+      ],
+      [
+        "Transfer-Encoding",
+        "chunked"
+      ],
+      [
+        "Connection",
+        "keep-alive"
+      ],
+      [
+        "Cache-Control",
+        "max-age=300"
+      ],
+      [
+        "x-minecraft-request-id",
+        "911319833bdef65e"
+      ],
+      [
+        "X-Azure-Ref",
+        "20261227T190019Z-r195d4c5799m8cwwhC1PHXrwpw0000000z9000000000a3k3"
+      ],
+      [
+        "x-minecraft-request-id",
+        "gateway-abe717cee2ec94fa"
+      ],
+      [
+        "X-Cache",
+        "TCP_HIT"
+      ],
+      [
+        "x-fd-int-roxy-purgeid",
+        "0"
+      ],
+      [
+        "X-Cache-Info",
+        "L1_T2"
+      ]
+    ],
+    "reason": "OK",
+    "status": 200,
+    "version": 11
+  },
+  "payload": {
+    "entry_count": 4344,
+    "sha256": "d19a37602f7af640fe9d70d3a05ede6b48de522b951efaf7e628a089ac5c5ee1",
+    "size_bytes": 178103
+  },
+  "prev_check_sha256": "28342d0ba524dcb7bdc97a406043dd0eebdc27017ac9ee8bce01d2ecde1c52aa",
+  "schema_version": 1,
+  "started_at": "2026-12-27T19:00:19.344527Z",
+  "status": "ok",
+  "target": "https://sessionserver.mojang.com/blockedservers",
+  "tls": {
+    "cipher_suite": "TLS_AES_256_GCM_SHA384",
+    "leaf_cert_sha256": "29b2823e84a245e175f93cbc2cf4659095eaedea7e3e7c290df7e3f3b9f691a8",
+    "remote_ip": "150.171.109.151",
+    "remote_port": 443,
+    "tls_version": "TLSv1.3"
+  }
+}
